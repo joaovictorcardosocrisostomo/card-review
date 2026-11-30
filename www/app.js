@@ -20,8 +20,8 @@ function loadDB() {
   let d = null; try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) { }
   d = d || {};
   return Object.assign({ cards: {}, sessions: [], current: null, daily: {}, streak: { last: '', n: 0 },
-    settings: { newPerDay: 20, paperDefault: true, simExplain: false, shuffle: true, engine: 'p2t', serverUrl: '', serverModel: '' } }, d,
-    { settings: Object.assign({ newPerDay: 20, paperDefault: true, simExplain: false, shuffle: true, engine: 'p2t', serverUrl: '', serverModel: '' }, d.settings || {}) });
+    settings: { newPerDay: 20, paperDefault: true, simExplain: false, shuffle: true, engine: 'p2t', provaMin: 240 } }, d,
+    { settings: Object.assign({ newPerDay: 20, paperDefault: true, simExplain: false, shuffle: true, engine: 'p2t', provaMin: 240 }, d.settings || {}) });
 }
 let DB = loadDB();
 function save() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { toast('Não foi possível salvar o progresso'); } }
@@ -32,11 +32,13 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmtN = (v, d = 2) => Number(v).toFixed(d).replace('.', ',');
 function fmtT(sec) { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return h ? `${h}h${String(m).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; }
-function fmtDur(sec) { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.round(sec % 3600 / 60); return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`; }
+function fmtDur(sec) { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.round(sec % 3600 / 60); return h ? (m ? `${h} h ${String(m).padStart(2, '0')} min` : `${h} h`) : `${m} min`; }
 function fmtMin(sec) { sec = Math.round(Math.abs(sec)); const m = Math.floor(sec / 60), s = sec % 60; return m ? `${m} min${s ? ' ' + s + ' s' : ''}` : `${s} s`; }
 function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
-const target = q => PROVA_SEG * q.peso / (EXBY[q.exam]?.pesoTotal || 54.3); // segundos-meta pela regra de peso
+const provaMinAtual = () => (S && S.provaMin) || DB.settings.provaMin || 240;
+// segundos-meta de uma questão: tempo de prova × peso ÷ soma dos pesos da prova
+const target = (q, min) => (min || provaMinAtual()) * 60 * q.peso / (EXBY[q.exam]?.pesoTotal || 54.3);
 const valid = q => !q.cancelada && !q.discursiva;
 
 /* markdown + KaTeX (com mhchem) */
@@ -100,22 +102,23 @@ function notaGeral(filter = () => true) {
 }
 
 /* ---------------- ritmo (tempo) ---------------- */
-function pace(answers) {
+function pace(answers, min) {
+  min = min || provaMinAtual();
   let used = 0, allot = 0; const byPeso = {};
   for (const a of answers) {
-    const q = QBY[a.id]; if (!q) continue; const t = target(q);
+    const q = QBY[a.id]; if (!q) continue; const t = target(q, min);
     used += a.sec; allot += t;
     const k = fmtN(q.peso, 1); (byPeso[k] = byPeso[k] || { n: 0, used: 0, tgt: 0 }); byPeso[k].n++; byPeso[k].used += a.sec; byPeso[k].tgt += t;
   }
   const ratio = allot ? used / allot : 0;
   const status = ratio <= 0.85 ? 'adiantado' : ratio <= 1.0 ? 'prazo' : 'atrasado';
-  return { used, allot, ratio, status, byPeso, projecao: ratio * PROVA_SEG };
+  return { used, allot, ratio, status, byPeso, projecao: ratio * min * 60, min };
 }
 function paceHTML(p, n) {
   if (!n) return '';
   const titulo = { adiantado: '⏩ Terminou adiantado', prazo: '✅ Terminou no prazo', atrasado: '⏰ Terminou atrasado' }[p.status];
-  let txt = `Você usou <b>${fmtMin(p.used)}</b> para um tempo de prova proporcional de <b>${fmtMin(p.allot)}</b> (${Math.round(p.ratio * 100)}% do tempo). `;
-  txt += `Nesse ritmo, a prova inteira (45 questões, 4 h) levaria <b>${fmtDur(p.projecao)}</b>.`;
+  let txt = `Você usou <b>${fmtMin(p.used)}</b> para um tempo previsto de <b>${fmtMin(p.allot)}</b> (${Math.round(p.ratio * 100)}% do tempo). `;
+  txt += `Nesse ritmo, a prova inteira (45 questões, ${fmtDur(p.min * 60)}) levaria <b>${fmtDur(p.projecao)}</b>.`;
   let sug = '';
   if (p.status === 'atrasado') {
     const pct = (1 - 1 / p.ratio) * 100;
@@ -170,12 +173,12 @@ function home() {
     <div class="label">Nota estimada EUQ</div>
     <div class="big">${g.nota == null ? '—' : fmtN(g.nota)}</div>
     <div class="sub">${g.n ? `com base nas ${g.n} questões que você já respondeu (última tentativa, pesos oficiais)` : 'Responda questões para estimar sua nota de 0 a 10'}</div>
-    <div class="row"><button class="pill-btn" onclick="startReview()">Revisar agora · ${due.length + fresh.length}</button>
+    <div class="row"><button class="pill-btn" onclick="startReview()">Revisar agora · ${due.length + fresh.length} questões</button>
     ${cur ? `<button class="pill-btn ghost" onclick="go('#/sessao')">Continuar</button>` : ''}</div>
   </div>
   <div class="grid2">
-    <button class="tile" onclick="startReview()"><div class="ic bg-purple">🃏</div><div class="t">Revisão do dia</div><div class="s">${due.length} para revisar · ${fresh.length} novas</div></button>
-    <button class="tile" onclick="go('#/simulado')"><div class="ic bg-orange">⏱️</div><div class="t">Simulado</div><div class="s">45 questões, 4 h, nota 0–10</div></button>
+    <button class="tile" onclick="startReview()"><div class="ic bg-purple">🃏</div><div class="t">Revisão do dia</div><div class="s">${due.length} questões para revisar · ${fresh.length} novas</div></button>
+    <button class="tile" onclick="go('#/simulado')"><div class="ic bg-orange">⏱️</div><div class="t">Simulado</div><div class="s">45 questões · tempo à sua escolha · nota 0–10</div></button>
     <button class="tile" onclick="startPapel()"><div class="ic bg-green">📝</div><div class="t">Modo papel</div><div class="s">${nPapel} questões de cálculo sem alternativas</div></button>
     <button class="tile" onclick="go('#/areas')"><div class="ic bg-blue">🧭</div><div class="t">Treino por área</div><div class="s">6 áreas da química</div></button>
   </div>
@@ -215,7 +218,7 @@ function areas() {
 }
 function simuladoPick() {
   setApp(`<div class="topbar"><h1>Simulado</h1></div>
-  <p class="muted" style="margin-top:-6px">Condições da prova: 45 questões, 4 horas, três grupos de peso. A nota segue a regra da EUQ: soma dos pesos das acertadas ÷ soma dos pesos das válidas × 10 (anuladas não contam).</p>
+  <p class="muted" style="margin-top:-6px">Condições da prova: 45 questões, três grupos de peso; você escolhe o tempo ao iniciar (padrão EUQ: 4 h). A nota segue a regra da EUQ: soma dos pesos das acertadas ÷ soma dos pesos das válidas × 10 (anuladas não contam).</p>
   <label class="toggle"><span><b>Explicação após cada questão</b><br><span class="muted" style="font-size:13px">Desligado = prova real; explicações no final</span></span><input type="checkbox" ${DB.settings.simExplain ? 'checked' : ''} onchange="DB.settings.simExplain=this.checked;save()"></label>
   <label class="toggle"><span><b>Ordem aleatória</b><br><span class="muted" style="font-size:13px">Como na prova oficial</span></span><input type="checkbox" ${DB.settings.shuffle ? 'checked' : ''} onchange="DB.settings.shuffle=this.checked;save()"></label>
   <div class="list">${EXAMS.slice().reverse().map(e => {
@@ -227,10 +230,35 @@ function simuladoPick() {
 
 /* ---------------- início de sessões ---------------- */
 function newSession(o) {
+  o.ids = o.ids.filter(id => QBY[id]);
+  if (!o.ids.length) { toast('Nada para revisar agora 🎉'); return; }
+  if (o.kind === 'avulsa') return beginSession(o, DB.settings.provaMin || 240);
+  pickTime(o);
+}
+function beginSession(o, min) {
+  DB.settings.provaMin = min;
   S = Object.assign({ sid: 's' + Date.now(), i: 0, answers: [], phase: 'ask', started: Date.now(), paper: DB.settings.paperDefault, explain: true }, o);
-  S.ids = S.ids.filter(id => QBY[id]);
-  if (!S.ids.length) { toast('Nada para revisar agora 🎉'); return; }
-  DB.current = S; save(); go('#/sessao');
+  S.provaMin = min; S.duration = S.ids.reduce((t, id) => t + target(QBY[id], min), 0);
+  closeModal(); DB.current = S; save(); go('#/sessao');
+}
+let pendingSession = null;
+const hLbl = m => { const h = Math.floor(m / 60), r = m % 60; return r ? `${h}h${String(r).padStart(2, '0')}` : `${h} h`; };
+function pickTime(o) {
+  pendingSession = o; const cur = DB.settings.provaMin || 240;
+  const opts = [180, 210, 240, 270, 300];
+  modal(`<h3>Tempo de prova</h3><p class="muted" style="margin-top:-6px">${o.ids.length} questões · ${esc(o.title)}</p>
+   <div class="seg" style="flex-wrap:wrap">${opts.map(m => `<button class="${m === cur ? 'on' : ''}" onclick="setPick(${m})">${hLbl(m)}</button>`).join('')}</div>
+   <div class="field"><label>Ou digite em minutos</label><input class="inp" id="pkMin" type="number" min="10" max="600" value="${cur}" oninput="pickPreview()"></div>
+   <div id="pkPrev"></div>
+   <div class="btn-row mt"><button class="btn sec" onclick="closeModal()">Cancelar</button><button class="btn" onclick="beginSession(pendingSession, Math.max(10, +$('#pkMin').value || 240))">Começar</button></div>`);
+  pickPreview();
+}
+function setPick(m) { $('#pkMin').value = m; document.querySelectorAll('.modal .seg button').forEach(b => b.classList.toggle('on', b.textContent === hLbl(m))); pickPreview(); }
+function pickPreview() {
+  const min = Math.max(10, +$('#pkMin').value || 240); const o = pendingSession; const tot = 54.3;
+  const total = o.ids.reduce((t, id) => t + target(QBY[id], min), 0);
+  $('#pkPrev').innerHTML = `<div class="stat-row"><div class="stat"><div class="v">${fmtT(min * 60 * 1.0 / tot)}</div><div class="k">peso 1,0</div></div><div class="stat"><div class="v">${fmtT(min * 60 * 1.2 / tot)}</div><div class="k">peso 1,2</div></div><div class="stat"><div class="v">${fmtT(min * 60 * 1.5 / tot)}</div><div class="k">peso 1,5</div></div></div>
+   <p class="center" style="margin:0">Duração desta sessão: <b>${fmtDur(total)}</b><br><span class="muted" style="font-size:13px">soma do tempo de cada questão (tempo de prova × peso ÷ soma dos pesos)</span></p>`;
 }
 function startReview() { const { due, fresh } = dueList(); newSession({ kind: 'revisao', title: 'Revisão do dia', ids: shuffle(due).concat(fresh) }); }
 function startPapel() {
@@ -271,7 +299,7 @@ function sessao() {
   const pct = Math.round(S.i / S.ids.length * 100);
   const head = `<div class="qtop"><button class="back iconbtn" onclick="quitSession()">✕</button><div class="progress"><i style="width:${pct}%"></i></div><div class="qcount">${S.i + 1}/${S.ids.length}</div></div>
     <div class="chips"><span class="chip p">${AREA[q.area]?.ic || ''} ${esc(q.area)}</span><span class="chip">EUQ ${q.edicao} · Q${q.num}</span><span class="chip">Peso ${fmtN(q.peso, 1)}</span>
-    <span class="chip timer" id="tm">⏱ 0:00 / ${fmtT(target(q))}</span>${S.timed ? `<span class="chip timer" id="tmTotal"></span>` : ''}${q.cancelada ? '<span class="chip warn">Anulada</span>' : ''}</div>`;
+    <span class="chip timer" id="tm">⏱ 0:00 / ${fmtT(target(q))}</span><span class="chip timer" id="tmTotal"></span>${q.cancelada ? '<span class="chip warn">Anulada</span>' : ''}</div>`;
   const figs = (q.figs || []).length ? `<div class="figs">${q.figs.map(f => `<img src="${f}" alt="figura" onclick="zoom('${f}')">`).join('')}</div>` : '';
   const stem = `<div class="qcard"><div class="num">QUESTÃO ${q.num}</div><div class="md">${md(usePaper ? (q.aberta.pergunta_aberta || q.enunciado) : q.enunciado)}</div>${figs}
     ${usePaper && q.aberta.pergunta_aberta ? `<details class="mt"><summary class="muted" style="cursor:pointer">Ver enunciado original</summary><div class="md mt">${md(q.enunciado)}</div></details>` : ''}</div>`;
@@ -295,7 +323,7 @@ function startTick(q) {
   const upd = () => {
     const e = elapsed(), t = target(q); const el = $('#tm'); if (!el) return clearInterval(tick);
     el.textContent = `⏱ ${fmtT(e)} / ${fmtT(t)}`; el.classList.toggle('late', e > t);
-    const tt = $('#tmTotal'); if (tt) { const rem = PROVA_SEG - sessUsed(); tt.textContent = `⏳ ${rem >= 0 ? fmtT(rem) + ' restantes' : 'tempo esgotado +' + fmtT(-rem)}`; tt.classList.toggle('late', rem < 0); }
+    const tt = $('#tmTotal'); if (tt) { const rem = (S.duration || PROVA_SEG) - sessUsed(); tt.textContent = `⏳ ${rem >= 0 ? fmtT(rem) + ' restantes' : 'tempo esgotado +' + fmtT(-rem)}`; tt.classList.toggle('late', rem < 0); }
   };
   upd(); tick = setInterval(upd, 1000);
 }
@@ -354,29 +382,81 @@ function drawCrop() {
   cw.addEventListener('touchstart', down, { passive: false }); cw.addEventListener('touchmove', move, { passive: false }); cw.addEventListener('touchend', up);
 }
 function rotatePhoto() { const c = document.createElement('canvas'); c.width = photo.height; c.height = photo.width; const k = c.getContext('2d'); k.translate(c.width, 0); k.rotate(Math.PI / 2); k.drawImage(photo, 0, 0); photo = c; cropSel = null; drawCrop(); }
-async function readPhoto() {
-  const msg = $('#ocrMsg'); const s = cropSel || { x: 0, y: 0, w: 1, h: 1 };
+/* ---------- NuExtract 2.0 2B no aparelho (plugin nativo; modelo baixado só quando necessário) ---------- */
+const NX = (() => { const C = window.Capacitor; if (!C || !(C.isNativePlatform && C.isNativePlatform())) return null; return (C.Plugins && C.Plugins.NuExtract) || (C.registerPlugin ? C.registerPlugin('NuExtract') : null); })();
+let nxState = { baixado: false, baixando: false };
+async function nxStatus() { if (!NX) return nxState; try { nxState = await NX.status(); } catch (e) { } return nxState; }
+const fmtGB = b => b >= 1e9 ? fmtN(b / 1e9, 1) + ' GB' : Math.round(b / 1e6) + ' MB';
+let nxListener = null;
+async function nxDownloadUI(el, after) {
+  if (!NX) { el.innerHTML = '<p class="muted">O NuExtract roda só no app Android.</p>'; return; }
+  await nxStatus();
+  if (nxState.baixado) { el.innerHTML = `<div class="verdict ok"><div class="h">NuExtract pronto no aparelho ✓</div><span class="muted">${fmtGB(nxState.bytes)} ocupados</span></div>`; after && after(); return; }
+  el.innerHTML = `<div class="spinner"></div><p class="center muted">Consultando o tamanho do modelo…</p>`;
+  let info; try { info = await NX.info(); } catch (e) { el.innerHTML = `<div class="verdict erro"><div class="h">Sem conexão</div>O download do modelo precisa de internet (só uma vez). ${esc(e.message || e)}</div>`; return; }
+  const draw = (feito, conferindo) => {
+    const pct = info.total ? feito / info.total * 100 : 0;
+    el.innerHTML = `<div class="paper"><h3>NuExtract 2.0 2B</h3><div class="hint">Modelo de visão que lê a folha no próprio celular, offline depois de baixado. Download único de <b>${fmtGB(info.total)}</b> (modelo ${fmtGB(info.modeloBytes)} + leitor de imagem ${fmtGB(info.mmprojBytes)}). Prefira Wi-Fi; se cair, continua de onde parou.</div>
+      ${feito != null ? `<div class="mini-bar" style="height:10px"><i style="width:${pct.toFixed(1)}%"></i></div><p class="muted center" style="font-size:13px">${conferindo ? 'Conferindo o arquivo…' : `${fmtGB(feito)} de ${fmtGB(info.total)} (${pct.toFixed(0)}%)`}</p>
+        <button class="btn sec" onclick="NX.cancelar()">Pausar</button>` : `<button class="btn" id="nxGo">⬇️ Baixar modelo (${fmtGB(info.total)})</button>`}</div>`;
+    const b = $('#nxGo'); if (b) b.onclick = start;
+  };
+  const start = async () => {
+    draw(nxState.bytes || 0);
+    if (nxListener) { try { nxListener.remove(); } catch (e) { } }
+    nxListener = await NX.addListener('progresso', ev => draw(ev.feito, ev.conferindo));
+    try { await NX.baixar(); await nxStatus(); toast('Modelo baixado ✓'); nxDownloadUI(el, after); }
+    catch (e) { el.innerHTML = `<div class="verdict quase"><div class="h">Download interrompido</div>${esc(e.message || e)}</div><button class="btn mt" id="nxRe">Continuar download</button>`; $('#nxRe').onclick = start; }
+  };
+  if (nxState.baixando) start(); else draw(null);
+}
+async function nxRead(canvas) {
+  // reduz a imagem (menos tokens de visão = mais rápido)
+  const max = 640, sc = Math.min(1, max / Math.max(canvas.width, canvas.height));
+  const c = document.createElement('canvas'); c.width = Math.round(canvas.width * sc); c.height = Math.round(canvas.height * sc);
+  c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+  const r = await NX.ler({ imagem: c.toDataURL('image/png'), template: '{"resposta_final": "verbatim-string"}' });
+  const t = r.texto || ''; const m = /\{[\s\S]*?\}/.exec(t);
+  let ans = t.trim(); if (m) { try { ans = JSON.parse(m[0]).resposta_final || ans; } catch (e) { const mm = /"resposta_final"\s*:\s*"([^"]*)/.exec(t); if (mm) ans = mm[1]; } }
+  return { latex: String(ans), raw: t, ms: r.ms, engine: 'NuExtract' };
+}
+function cropCanvas(enhance) {
+  const s = cropSel || { x: 0, y: 0, w: 1, h: 1 };
   let c = document.createElement('canvas'); c.width = Math.max(8, Math.round(s.w * photo.width)); c.height = Math.max(8, Math.round(s.h * photo.height));
   c.getContext('2d').drawImage(photo, s.x * photo.width, s.y * photo.height, c.width, c.height, 0, 0, c.width, c.height);
-  OCR.enhance(c); c = OCR.autoTrim(c);
+  if (enhance) { OCR.enhance(c); c = OCR.autoTrim(c); }
+  return c;
+}
+async function readPhoto(forceNX) {
+  const msg = $('#ocrMsg');
   msg.innerHTML = `<div class="spinner"></div><p class="center muted" id="ocrSt">Lendo…</p>`;
+  const st = t => { const e = $('#ocrSt'); if (e) e.textContent = t; };
   try {
+    await nxStatus();
+    const useNX = NX && nxState.baixado && (forceNX || DB.settings.engine === 'nuextract');
     let r;
-    if (DB.settings.engine === 'server' && DB.settings.serverUrl) r = await OCR.viaServer(c.toDataURL('image/png'), DB.settings.serverUrl, DB.settings.serverModel);
+    if (useNX) { st('NuExtract lendo no aparelho (pode levar alguns segundos)…'); r = await nxRead(cropCanvas(false)); }
     else {
       if (location.protocol === 'file:') throw new Error('No PC, o leitor precisa do servidor local: abra pelo arquivo "abrir-no-pc" (ele roda python -m http.server). Ou digite a resposta.');
       if (!(await OCR.available())) throw new Error('O modelo de leitura não está nesta versão do app (pasta models/p2t). Digite a resposta.');
-      await OCR.loadBrowser(t => { const e = $('#ocrSt'); if (e) e.textContent = t; });
-      const e = $('#ocrSt'); if (e) e.textContent = 'Reconhecendo…';
-      r = await OCR.recognizeCanvas(c);
+      await OCR.loadBrowser(st); st('Reconhecendo…');
+      r = await OCR.recognizeCanvas(cropCanvas(true)); r.engine = 'Pix2Text';
+      if (OCR.looksGarbled(r.latex)) {
+        if (NX && nxState.baixado) { st('Pix2Text não entendeu; tentando com NuExtract…'); r = await nxRead(cropCanvas(false)); }
+        else {
+          msg.innerHTML = `<div class="verdict quase"><div class="h">Leitura confusa</div>O leitor leve não entendeu a imagem. Marque um retângulo mais justo só em volta da resposta final, ou digite.${NX ? ' Se acontecer sempre, dá para usar o NuExtract (modelo maior, baixado só uma vez):' : ''}</div>${NX ? '<div id="nxOffer" class="mt"></div>' : ''}`;
+          if (NX) nxDownloadUI($('#nxOffer'), () => { $('#nxOffer').insertAdjacentHTML('beforeend', '<button class="btn green mt" onclick="readPhoto(true)">🔍 Ler com NuExtract</button>'); });
+          return;
+        }
+      }
     }
-    if (OCR.looksGarbled(r.latex)) { msg.innerHTML = `<div class="verdict quase"><div class="h">Leitura confusa</div>O leitor não entendeu a imagem. Marque um retângulo mais justo, só em volta da resposta final, ou digite.</div>`; return; }
     const plain = Check.latexToPlain(r.latex);
-    msg.innerHTML = `<p class="muted" style="margin:12px 0 4px;font-size:14px">O leitor entendeu:</p><div class="readout md">${(() => { try { return katex.renderToString(r.latex, { throwOnError: false, displayMode: true }); } catch (e) { return esc(r.latex); } })()}</div>
-      <p class="muted" style="font-size:13px">Confira e corrija no campo abaixo, se precisar.</p>`;
+    msg.innerHTML = `<p class="muted" style="margin:12px 0 4px;font-size:14px">O leitor (${r.engine}) entendeu:</p><div class="readout md">${(() => { try { return katex.renderToString(r.engine === 'NuExtract' ? '\\mathrm{' + plain.replace(/[\\{}]/g, '').replace(/ /g, '\\ ') + '}' : r.latex, { throwOnError: false, displayMode: true }); } catch (e) { return esc(r.latex); } })()}</div>
+      <p class="muted" style="font-size:13px">Confira e corrija no campo abaixo, se precisar.${NX && r.engine === 'Pix2Text' ? ' <a href="javascript:void(0)" onclick="nxOfferAfter()">Leu errado? Tentar com NuExtract</a>' : ''}</p><div id="nxOffer"></div>`;
     $('#ans').value = plain; S.paperState = Object.assign(S.paperState || {}, { txt: plain, latex: r.latex }); prevAns();
   } catch (e) { msg.innerHTML = `<div class="verdict erro"><div class="h">Não consegui ler</div>${esc(e.message || e)}</div>`; }
 }
+async function nxOfferAfter() { await nxStatus(); if (nxState.baixado) return readPhoto(true); nxDownloadUI($('#nxOffer'), () => { $('#nxOffer').insertAdjacentHTML('beforeend', '<button class="btn green mt" onclick="readPhoto(true)">🔍 Ler com NuExtract</button>'); }); }
 function checkPaper() {
   const q = curQ(); const v = $('#ans').value.trim();
   const res = Check.compare(v, q.aberta);
@@ -441,8 +521,8 @@ function gradeNext(g) { grade(curQ().id, g); nextQ(); }
 function finish() {
   stopClock && S && S.qStart && stopClock();
   const ans = S.answers.filter(a => a.ok != null);
-  const p = pace(ans);
-  const res = { sid: S.sid, kind: S.kind, title: S.title, exam: S.exam || null, date: Date.now(), n: ans.length, total: S.ids.length,
+  const p = pace(ans, S.provaMin);
+  const res = { sid: S.sid, provaMin: S.provaMin || 240, duration: S.duration || null, kind: S.kind, title: S.title, exam: S.exam || null, date: Date.now(), n: ans.length, total: S.ids.length,
     acertos: ans.filter(a => a.ok).length, nota: notaDe(ans) ?? 0, answers: ans.map(a => ({ id: a.id, ok: a.ok, sec: Math.round(a.sec), choice: a.choice ?? null, mode: a.mode })),
     pace: { used: p.used, allot: p.allot, ratio: p.ratio, status: p.status } };
   if (ans.length) { DB.sessions.push(res); if (DB.sessions.length > 200) DB.sessions.shift(); }
@@ -461,19 +541,19 @@ function areaBars(answers) {
 }
 function resultado(sid) {
   const r = DB.sessions.find(s => s.sid === sid); if (!r) return go('#/');
-  const p = pace(r.answers);
+  const p = pace(r.answers, r.provaMin || 240);
   const col = r.nota >= 7 ? 'var(--green)' : r.nota >= 5 ? 'var(--orange)' : 'var(--red)';
   const pts = r.answers.reduce((a, x) => a + (x.ok && valid(QBY[x.id] || {}) ? QBY[x.id].peso : 0), 0);
   const ptsTot = r.answers.reduce((a, x) => a + (valid(QBY[x.id] || {}) ? QBY[x.id].peso : 0), 0);
   setApp(`<div class="topbar"><button class="back" onclick="go('#/')">←</button><h1>Resultado</h1></div>
-   <p class="center muted" style="margin:-6px 0 0">${esc(r.title)}</p>
+   <p class="center muted" style="margin:-6px 0 0">${esc(r.title)} · tempo de prova ${fmtDur((r.provaMin || 240) * 60)}</p>
    <div class="ring">${ring(r.nota, 10, col)}<div class="c"><div><b>${fmtN(r.nota)}</b><br><span>nota estimada EUQ</span></div></div></div>
    <div class="stat-row"><div class="stat"><div class="v">${r.acertos}/${r.n}</div><div class="k">acertos</div></div><div class="stat"><div class="v">${fmtN(pts, 1)}/${fmtN(ptsTot, 1)}</div><div class="k">pontos (pesos)</div></div><div class="stat"><div class="v">${fmtT(p.used)}</div><div class="k">tempo</div></div></div>
    ${r.n < r.total ? `<p class="muted center" style="font-size:13px">Sessão encerrada com ${r.n} de ${r.total} questões. Na prova, questões em branco contam zero: a nota da prova inteira seria ${fmtN(10 * pts / Math.max(ptsTot, (r.exam ? EXBY[r.exam].pesoTotal : ptsTot)))}.</p>` : ''}
    ${paceHTML(p, r.answers.length)}
    <div class="section-h"><h2>Por área</h2></div>${areaBars(r.answers)}
    <div class="section-h"><h2>Questões</h2></div>
-   <div class="list">${r.answers.map((a, i) => { const q = QBY[a.id]; if (!q) return ''; return `<button class="row-card" onclick="go('#/q/${encodeURIComponent(q.id)}/${r.sid}')"><div class="ic ${a.ok ? 'bg-green' : 'bg-red'}">${a.ok ? '✓' : '✗'}</div><div class="main"><div class="t">EUQ ${q.edicao} · Q${q.num}</div><div class="s">${esc(q.topico || q.area)} · ${fmtT(a.sec)} (meta ${fmtT(target(q))})</div></div><div class="end">›</div></button>`; }).join('')}</div>
+   <div class="list">${r.answers.map((a, i) => { const q = QBY[a.id]; if (!q) return ''; return `<button class="row-card" onclick="go('#/q/${encodeURIComponent(q.id)}/${r.sid}')"><div class="ic ${a.ok ? 'bg-green' : 'bg-red'}">${a.ok ? '✓' : '✗'}</div><div class="main"><div class="t">EUQ ${q.edicao} · Q${q.num}</div><div class="s">${esc(q.topico || q.area)} · ${fmtT(a.sec)} (meta ${fmtT(target(q, r.provaMin || 240))})</div></div><div class="end">›</div></button>`; }).join('')}</div>
    <div class="footer-actions static"><button class="btn" onclick="go('#/')">Voltar ao início</button></div>`);
 }
 function verQuestao(id, sid) {
@@ -507,21 +587,20 @@ function ajustes() {
    <div class="field"><label>Questões novas por dia</label><input class="inp" type="number" min="0" max="200" value="${st.newPerDay}" onchange="DB.settings.newPerDay=+this.value;save()"></div>
    <label class="toggle"><span><b>Modo papel nas questões de cálculo</b><br><span class="muted" style="font-size:13px">Esconde as alternativas quando dá para responder com um valor</span></span><input type="checkbox" ${st.paperDefault ? 'checked' : ''} onchange="DB.settings.paperDefault=this.checked;save()"></label>
    <div class="section-h"><h2>Leitura da resposta no papel</h2></div>
-   <div class="seg"><button class="${st.engine === 'p2t' ? 'on' : ''}" onclick="DB.settings.engine='p2t';save();ajustes()">No aparelho (Pix2Text)</button><button class="${st.engine === 'server' ? 'on' : ''}" onclick="DB.settings.engine='server';save();ajustes()">Servidor (NuExtract)</button></div>
-   ${st.engine === 'server' ? `<div class="field"><label>Endpoint OpenAI-compatível</label><input class="inp" placeholder="http://192.168.0.10:8080/v1/chat/completions" value="${esc(st.serverUrl)}" onchange="DB.settings.serverUrl=this.value.trim();save()"><div class="help">llama.cpp (llama-server) ou Ollama com modelo de visão, ex.: NuExtract-2.0-2B-GGUF + mmproj, ou qwen2.5vl:3b.</div></div>
-     <div class="field"><label>Nome do modelo</label><input class="inp" placeholder="nuextract" value="${esc(st.serverModel)}" onchange="DB.settings.serverModel=this.value.trim();save()"></div>` :
-     `<p class="muted" style="font-size:14px">Pix2Text-MFR (~30 MB, quantizado) roda offline no próprio aparelho e converte a foto da resposta final em LaTeX.</p>`}
-   <button class="btn sec" onclick="testOCR()">Testar carregamento do leitor</button><div id="ocrTest" class="mt"></div>
+   <div class="seg"><button class="${st.engine !== 'nuextract' ? 'on' : ''}" onclick="DB.settings.engine='p2t';save();ajustes()">Pix2Text (leve)</button><button class="${st.engine === 'nuextract' ? 'on' : ''}" onclick="DB.settings.engine='nuextract';save();ajustes()">NuExtract 2.0 2B</button></div>
+   <p class="muted" style="font-size:14px">${st.engine === 'nuextract' ? 'NuExtract lê a foto com um modelo de visão no próprio celular (offline depois de baixado). Mais robusto com letra difícil, porém mais lento.' : 'Pix2Text (~35 MB) já vem no app e roda offline. Se ele não entender uma foto, o app oferece o NuExtract, que só é baixado se você quiser.'}</p>
+   <div id="nxBox" class="mt"></div>
+   <button class="btn sec mt" onclick="testOCR()">Testar o Pix2Text</button><div id="ocrTest" class="mt"></div>
    <div class="section-h"><h2>Progresso</h2></div>
    <div class="btn-row"><button class="btn sec" onclick="exportDB()">⬇️ Exportar</button><button class="btn sec" onclick="$('#imp').click()">⬆️ Importar</button></div>
    <input type="file" id="imp" accept="application/json" hidden onchange="importDB(this)">
    <button class="btn out mt" onclick="resetDB()">Apagar todo o progresso</button>
    <p class="muted center mt" style="font-size:13px">${Q.length} questões · ${EXAMS.length} edições (2022/1–2026/2) · funciona offline</p>${nav('ajustes')}`);
+  if (NX && st.engine === 'nuextract') nxDownloadUI($('#nxBox')); else if (NX) nxStatus().then(s => { if (s.baixado && $('#nxBox')) $('#nxBox').innerHTML = `<p class="muted" style="font-size:13px">NuExtract baixado (${fmtGB(s.bytes)}). <a href="javascript:void(0)" onclick="NX.apagar().then(()=>{toast('Modelo apagado');ajustes()})">Apagar para liberar espaço</a></p>`; });
 }
 async function testOCR() {
   const el = $('#ocrTest'); el.innerHTML = '<div class="spinner"></div>';
   try {
-    if (DB.settings.engine === 'server') { el.innerHTML = '<p class="muted">No modo servidor, o teste acontece na primeira leitura.</p>'; return; }
     if (!(await OCR.available())) throw new Error('Modelo não incluído nesta versão.');
     const t0 = performance.now(); await OCR.loadBrowser(t => el.innerHTML = `<p class="muted">${t}</p>`);
     const c = document.createElement('canvas'); c.width = 320; c.height = 80; const k = c.getContext('2d'); k.fillStyle = '#fff'; k.fillRect(0, 0, 320, 80); k.fillStyle = '#000'; k.font = '44px serif'; k.fillText('-3,06', 40, 58);

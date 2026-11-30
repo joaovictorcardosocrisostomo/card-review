@@ -199,23 +199,5 @@
     return c2;
   };
 
-  /* Modo alternativo: servidor llama.cpp/Ollama com modelo de visão (ex.: NuExtract 2.0 2B, Qwen2.5-VL 3B).
-     url: endpoint OpenAI-compatível, ex.: http://192.168.0.10:8080/v1/chat/completions */
-  OCR.viaServer = async function (dataUrl, url, model) {
-    const template = '{"resposta_final": "verbatim-string"}';
-    const body = {
-      model: model || 'nuextract', temperature: 0, max_tokens: 200,
-      messages: [{ role: 'user', content: [
-        { type: 'text', text: `# Template:\n${template}\n# Context:\nA imagem mostra a resposta final manuscrita de uma questão de química (número com unidade, fórmula ou expressão). Transcreva exatamente o que está escrito.` },
-        { type: 'image_url', image_url: { url: dataUrl } }] }],
-    };
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) throw new Error('Servidor respondeu ' + r.status);
-    const j = await r.json(); const txt = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || j.response || '';
-    const m = /\{[\s\S]*\}/.exec(txt);
-    if (m) { try { const o = JSON.parse(m[0]); return { latex: o.resposta_final || txt, raw: txt }; } catch (e) { } }
-    return { latex: txt.trim(), raw: txt };
-  };
-
   if (typeof module !== 'undefined') module.exports = OCR; else root.OCR = OCR;
 })(typeof window !== 'undefined' ? window : globalThis);
