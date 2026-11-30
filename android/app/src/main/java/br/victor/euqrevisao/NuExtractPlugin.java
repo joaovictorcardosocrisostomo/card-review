@@ -59,7 +59,7 @@ public class NuExtractPlugin extends Plugin {
         call.resolve(r);
     }
 
-    /** Descobre os arquivos (Q4_K_M + mmproj) e tamanhos/SHA pela API do Hugging Face. */
+    /** Descobre os arquivos (Q3_K_M, o menor com boa leitura, + mmproj) e tamanhos/SHA pela API do Hugging Face. */
     @PluginMethod
     public void info(PluginCall call) {
         rede.execute(() -> {
@@ -78,7 +78,7 @@ public class NuExtractPlugin extends Plugin {
             if (low.contains("mmproj")) {
                 // prefere o projetor mais leve disponível (F16/Q8 < BF16/F32)
                 if (proj == null || f.optLong("size") < proj.optLong("size")) proj = f;
-            } else if (low.contains("q4_k_m")) best = f;
+            } else if (low.contains("q3_k_m")) best = f;
         }
         if (best == null || proj == null) throw new IOException("arquivos do modelo não encontrados no repositório");
         JSObject r = new JSObject();
