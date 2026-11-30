@@ -37,7 +37,7 @@ jobs:
           pip install -q "transformers<5" "optimum[onnxruntime]" torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
           python scripts/ref_ocr.py
       - name: Pacote web offline (zip)
-        run: cd www && zip -qr ../euq-revisao-web.zip . && cd .. && ls -la euq-revisao-web.zip
+        run: cp scripts/abrir-no-pc.* www/ && cd www && zip -qr ../euq-revisao-web.zip . && rm abrir-no-pc.* && cd .. && ls -la euq-revisao-web.zip
       - uses: gradle/actions/setup-gradle@v4
       - name: Build APK
         run: |

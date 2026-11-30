@@ -127,7 +127,7 @@
   /* ---------- navegador ---------- */
   OCR.browserEnv = function () {
     const ort = root.ort;
-    if (ort) { ort.env.wasm.wasmPaths = 'lib/ort/'; ort.env.wasm.numThreads = 1; }
+    if (ort) { ort.env.wasm.wasmPaths = new URL('lib/ort/', location.href).href; ort.env.wasm.numThreads = 1; }
     return {
       ort,
       loadJson: async n => { const r = await fetch(OCR.base + n); if (!r.ok) throw new Error(n + ' ' + r.status); return r.json(); },
@@ -151,18 +151,41 @@
   /* Pré-processamento de foto: tons de cinza + realce de contraste (tinta escura em papel claro). */
   OCR.enhance = function (canvas) {
     const ctx = canvas.getContext('2d'); const im = ctx.getImageData(0, 0, canvas.width, canvas.height); const d = im.data;
-    const hist = new Uint32Array(256); const g = new Uint8ClampedArray(d.length / 4);
-    for (let i = 0, j = 0; i < d.length; i += 4, j++) { const v = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; g[j] = v; hist[g[j]]++; }
-    const total = g.length; let acc = 0, lo = 0, hi = 255;
-    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > total * 0.02) { lo = v; break; } }
-    acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > total * 0.25) { hi = v; break; } } // papel = 25% mais claro
-    const span = Math.max(30, hi - lo);
-    for (let i = 0, j = 0; i < d.length; i += 4, j++) {
-      let v = (g[j] - lo) / span * 255; v = v > 200 ? 255 : v; // fundo limpo
-      d[i] = d[i + 1] = d[i + 2] = Math.max(0, Math.min(255, v)); d[i + 3] = 255;
+    const W = canvas.width, H = canvas.height; const g = new Float32Array(W * H);
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    // fundo (papel) estimado por blocos: máximo local suavizado -> corrige sombra e luz desigual
+    const cell = Math.max(12, Math.round(Math.min(W, H) / 12)); const gx = Math.ceil(W / cell), gy = Math.ceil(H / cell);
+    let bg = new Float32Array(gx * gy);
+    for (let cy = 0; cy < gy; cy++) for (let cx = 0; cx < gx; cx++) {
+      const vals = [];
+      for (let y = cy * cell; y < Math.min(H, (cy + 1) * cell); y += 2) for (let x = cx * cell; x < Math.min(W, (cx + 1) * cell); x += 2) vals.push(g[y * W + x]);
+      vals.sort((a, b) => a - b); bg[cy * gx + cx] = vals[Math.floor(vals.length * 0.9)] || 255;
+    }
+    for (let pass = 0; pass < 2; pass++) { // suavização 3x3
+      const nb = new Float32Array(bg.length);
+      for (let cy = 0; cy < gy; cy++) for (let cx = 0; cx < gx; cx++) { let s = 0, n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = cy + dy, xx = cx + dx; if (yy >= 0 && yy < gy && xx >= 0 && xx < gx) { s += bg[yy * gx + xx]; n++; } } nb[cy * gx + cx] = s / n; }
+      bg = nb;
+    }
+    const sample = (x, y) => { const fx = Math.min(gx - 1, Math.max(0, x / cell - 0.5)), fy = Math.min(gy - 1, Math.max(0, y / cell - 0.5)); const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(gx - 1, x0 + 1), y1 = Math.min(gy - 1, y0 + 1), ax = fx - x0, ay = fy - y0;
+      return (bg[y0 * gx + x0] * (1 - ax) + bg[y0 * gx + x1] * ax) * (1 - ay) + (bg[y1 * gx + x0] * (1 - ax) + bg[y1 * gx + x1] * ax) * ay; };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const j = y * W + x; let v = g[j] / Math.max(40, sample(x, y)); // 1 = papel
+      v = v > 0.86 ? 255 : Math.max(0, (v - 0.35) / (0.86 - 0.35)) * 255;
+      const i = j * 4; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+    }
+    // remove pautas de caderno / linhas de grade: linhas com um traço escuro contínuo muito longo
+
+    const runs = (y, horiz) => { let best = 0, cur = 0, n = horiz ? W : H; for (let i = 0; i < n; i++) { const idx = horiz ? (y * W + i) : (i * W + y); if (d[idx * 4] < 170) { cur++; if (cur > best) best = cur; } else cur = 0; } return best; };
+    const kill = [];
+    for (let y = 0; y < H; y++) if (runs(y, true) > W * 0.45) kill.push(['h', y]);
+    for (let x = 0; x < W; x++) if (runs(x, false) > H * 0.6) kill.push(['v', x]);
+    for (const [t, k] of kill) {
+      if (t === 'h') for (let x = 0; x < W; x++) { const i = (k * W + x) * 4; d[i] = d[i + 1] = d[i + 2] = 255; }
+      else for (let y = 0; y < H; y++) { const i = (y * W + k) * 4; d[i] = d[i + 1] = d[i + 2] = 255; }
     }
     ctx.putImageData(im, 0, 0); return canvas;
   };
+  OCR.looksGarbled = function (latex) { return /array|\\begin|tabular/.test(latex) || (latex.match(/&/g) || []).length > 2 || (latex.match(/\\\\/g) || []).length > 2; };
   /* Recorta a tinta: remove bordas brancas e adiciona margem (o modelo foi treinado com fórmulas recortadas). */
   OCR.autoTrim = function (canvas) {
     const ctx = canvas.getContext('2d'); const { width: w, height: h } = canvas; const d = ctx.getImageData(0, 0, w, h).data;

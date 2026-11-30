@@ -7,6 +7,8 @@
   function latexToPlain(s) {
     if (!s) return '';
     let t = String(s);
+    t = t.replace(/(\d\s*[.,])\s*[oO](?=\s|$|[^a-zA-Z])/g, '$10');       // "2, o" -> "2,0"
+    t = t.replace(/([x×X]|\\times|\\cdot)\s*-\s*(10\s*\^)/g, '$1 $2');        // "x -10^-5" -> "x 10^-5
     t = t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+/g, m => '^' + m.split('').map(c => SUP[c]).join(''));
     t = t.replace(/\\(?:mathrm|text|mathbf|operatorname|mathit|rm|ce)\s*\{([^{}]*)\}/g, '$1');
     t = t.replace(/\\(?:left|right|displaystyle|,|;|:|!|quad|qquad)/g, ' ');

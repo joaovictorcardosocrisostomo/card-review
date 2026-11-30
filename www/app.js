@@ -281,7 +281,7 @@ function sessao() {
      <div class="footer-actions"><button class="btn" onclick="selfGrade(null)">Ver resposta oficial</button></div>`;
   } else if (usePaper) {
     body = `<div class="paper"><h3>📝 Resolva no papel</h3><div class="hint">As alternativas estão escondidas. Faça a conta, escreva a <b>resposta final</b> e fotografe só ela (ou digite).</div>${paperInput(q)}</div>
-     <div class="footer-actions"><button class="btn out" onclick="S.forceMC=true;sessao()">Mostrar alternativas</button></div>`;
+     <div class="footer-actions static"><button class="btn out" onclick="S.forceMC=true;sessao()">Mostrar alternativas</button></div>`;
   } else {
     const sel = S.sel;
     body = `<div class="alts">${Object.entries(q.alternativas).map(([k, v], i) => `<button class="alt ${sel === k ? 'sel' : ''}" onclick="S.sel='${k}';sessao()"><span class="L L${i}">${k}</span><div class="md">${mdi(v)}</div></button>`).join('')}</div>
@@ -364,11 +364,13 @@ async function readPhoto() {
     let r;
     if (DB.settings.engine === 'server' && DB.settings.serverUrl) r = await OCR.viaServer(c.toDataURL('image/png'), DB.settings.serverUrl, DB.settings.serverModel);
     else {
+      if (location.protocol === 'file:') throw new Error('No PC, o leitor precisa do servidor local: abra pelo arquivo "abrir-no-pc" (ele roda python -m http.server). Ou digite a resposta.');
       if (!(await OCR.available())) throw new Error('O modelo de leitura não está nesta versão do app (pasta models/p2t). Digite a resposta.');
       await OCR.loadBrowser(t => { const e = $('#ocrSt'); if (e) e.textContent = t; });
       const e = $('#ocrSt'); if (e) e.textContent = 'Reconhecendo…';
       r = await OCR.recognizeCanvas(c);
     }
+    if (OCR.looksGarbled(r.latex)) { msg.innerHTML = `<div class="verdict quase"><div class="h">Leitura confusa</div>O leitor não entendeu a imagem. Marque um retângulo mais justo, só em volta da resposta final, ou digite.</div>`; return; }
     const plain = Check.latexToPlain(r.latex);
     msg.innerHTML = `<p class="muted" style="margin:12px 0 4px;font-size:14px">O leitor entendeu:</p><div class="readout md">${(() => { try { return katex.renderToString(r.latex, { throwOnError: false, displayMode: true }); } catch (e) { return esc(r.latex); } })()}</div>
       <p class="muted" style="font-size:13px">Confira e corrija no campo abaixo, se precisar.</p>`;
