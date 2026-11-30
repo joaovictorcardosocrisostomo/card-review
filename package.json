@@ -1,0 +1,12 @@
+{
+  "name": "card-review",
+  "version": "1.0.0",
+  "private": true,
+  "description": "EUQ Revisão — cards estilo Anki para o Exame Unificado de Química (offline)",
+  "scripts": { "sync": "npx cap sync android" },
+  "dependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/core": "8.6.3"
+  },
+  "devDependencies": { "@capacitor/cli": "8.6.3" }
+}

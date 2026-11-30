@@ -1,0 +1,59 @@
+name: build-apk
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/cache@v4
+        with:
+          path: model_cache/fp32
+          key: p2t-mfr-1.5-v1
+      - name: Modelo Pix2Text (download + quantização int8)
+        run: |
+          pip install -q onnx onnxruntime==1.20.1 matplotlib
+          python scripts/prepare_model.py
+          python scripts/make_test_images.py
+      - name: Teste do leitor (mesmo código do app, Node)
+        run: |
+          npm ci
+          npm i --no-save onnxruntime-node@1.20.1 pngjs@7
+          echo "== quantizado (vai no app) =="; node scripts/test_ocr.js www/models/p2t
+          echo "== fp32 ==";       node scripts/test_ocr.js model_cache/fp32 || true
+      - name: Referência (optimum, fp32)
+        continue-on-error: true
+        run: |
+          pip install -q "transformers<5" "optimum[onnxruntime]" torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+          python scripts/ref_ocr.py
+      - name: Pacote web offline (zip)
+        run: cd www && zip -qr ../euq-revisao-web.zip . && cd .. && ls -la euq-revisao-web.zip
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build APK
+        run: |
+          npx cap sync android
+          cd android && chmod +x gradlew && ./gradlew assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk ../euq-revisao.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: euq-revisao
+          path: |
+            euq-revisao.apk
+            euq-revisao-web.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: EUQ Revisão build ${{ github.run_number }}
+          files: |
+            euq-revisao.apk
+            euq-revisao-web.zip
