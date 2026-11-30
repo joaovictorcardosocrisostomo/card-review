@@ -28,7 +28,7 @@ jobs:
       - name: Teste do leitor (mesmo código do app, Node)
         run: |
           npm ci
-          npm i --no-save onnxruntime-node@1.20.1 pngjs@7
+          ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm i --no-save onnxruntime-node@1.20.1 pngjs@7 --onnxruntime-node-install-cuda=skip
           echo "== quantizado (vai no app) =="; node scripts/test_ocr.js www/models/p2t
           echo "== fp32 ==";       node scripts/test_ocr.js model_cache/fp32 || true
       - name: Referência (optimum, fp32)
