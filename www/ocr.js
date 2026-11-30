@@ -42,7 +42,7 @@
       OCR.padId = g.pad_token_id ?? c.pad_token_id ?? 1;
       OCR.maxLen = Math.min(g.max_length || 256, 200);
       onProgress && onProgress('Carregando encoder…');
-      const opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
+      const opts = { executionProviders: env.providers || ['wasm'], graphOptimizationLevel: 'all' };
       OCR.enc = await ort.InferenceSession.create(await env.modelPath('encoder_model.onnx'), opts);
       onProgress && onProgress('Carregando decoder…');
       OCR.dec = await ort.InferenceSession.create(await env.modelPath('decoder_model.onnx'), opts);

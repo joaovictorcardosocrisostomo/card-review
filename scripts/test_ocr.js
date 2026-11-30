@@ -6,7 +6,7 @@ const OCR = require('../www/ocr.js');
 const Check = require('../www/check.js');
 const dir = process.argv[2] || 'www/models/p2t';
 (async () => {
-  const env = { ort, loadJson: async n => JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')), modelPath: async n => path.join(dir, n) };
+  const env = { ort, providers: ['cpu'], loadJson: async n => JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')), modelPath: async n => path.join(dir, n) };
   const t0 = Date.now(); await OCR.load(env); console.log('modelo carregado em', Date.now() - t0, 'ms', 'inputs enc', OCR.enc.inputNames, 'dec', OCR.dec.inputNames, 'byteLevel', OCR.byteLevel, 'start', OCR.startId, 'eos', OCR.eosId);
   const tdir = 'model_cache/test'; let fails = 0;
   for (const f of fs.readdirSync(tdir).filter(f => f.endsWith('.png'))) {
